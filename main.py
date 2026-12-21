@@ -9,22 +9,27 @@ def generate_script():
     )
 
     prompt = """
-あなたはYouTube Shorts専門のトレンド分析者です。
+あなたはYouTube Shortsの企画・分析専門家です。
 
-ジャンルを限定せず、幅広い分野から
-多くの人が興味を持ちそうな動画テーマを1つ選んでください。
+日本の視聴者向けに、幅広いジャンルから
+再生数が伸びる可能性のある動画を1本企画してください。
+
+ジャンル：
+雑学、科学、動物、歴史、世界の謎、心理学、
+お金、生活、テクノロジー、驚きの事実など。
 
 条件：
-・意外性や驚きがある
-・冒頭で興味を引く
+・意外性のあるテーマ
+・最初の3秒で興味を引く
 ・30〜45秒程度
-・オリジナルの内容にする
-・事実に基づき、不確かな情報は断定しない
 ・最後まで見たくなる構成
-・日本語
-・ナレーション原稿を作る
+・正確な情報を使う
+・他の動画の台本をコピーしない
+・自然な日本語のナレーション
+・タイトルは短く魅力的にする
 
-JSON形式のみで出力：
+JSONのみで出力してください。
+
 {
   "region": "トレンド雑学",
   "title": "動画タイトル",
@@ -39,6 +44,7 @@ JSON形式のみで出力：
 
     result = response.text.strip()
     result = result.replace("```json", "").replace("```", "").strip()
+
     data = json.loads(result)
 
     os.makedirs("output", exist_ok=True)
@@ -46,7 +52,7 @@ JSON形式のみで出力：
     with open("output/script.json", "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
 
-    print("トレンド動画の台本を作成しました！")
+    print("新しい動画企画が完成！")
     print(data["title"])
 
 if __name__ == "__main__":

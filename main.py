@@ -4,9 +4,12 @@ import json
 from google import genai
 
 def generate_script():
-    client = genai.Client(
-        api_key=os.environ["GEMINI_API_KEY"]
-    )
+    api_key = os.environ.get("GEMINI_API_KEY")
+
+    if not api_key:
+        raise RuntimeError("GEMINI_API_KEYが設定されていません")
+
+    client = genai.Client(api_key=api_key)
 
     prompt = """
 あなたはYouTube Shortsの企画・分析専門家です。
@@ -28,7 +31,7 @@ def generate_script():
 ・自然な日本語のナレーション
 ・タイトルは短く魅力的にする
 
-JSONのみで出力してください。
+次の形式のJSONだけを出力してください。
 
 {
   "region": "トレンド雑学",
@@ -38,7 +41,7 @@ JSONのみで出力してください。
 """
 
     response = client.models.generate_content(
-        model="gemini-2.5-flash",
+        model="gemini-3.5-flash-lite",
         contents=prompt
     )
 
@@ -47,13 +50,19 @@ JSONのみで出力してください。
 
     data = json.loads(result)
 
+    required = ["region", "title", "script"]
+    for key in required:
+        if not data.get(key):
+            raise ValueError(f"生成データに{key}がありません")
+
     os.makedirs("output", exist_ok=True)
 
     with open("output/script.json", "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
 
     print("新しい動画企画が完成！")
-    print(data["title"])
+    print("タイトル:", data["title"])
+
 
 if __name__ == "__main__":
     generate_script()

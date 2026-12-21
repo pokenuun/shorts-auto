@@ -167,4 +167,108 @@ def render_frame(
         stroke_width=4,
     )
 
-    
+    card_box = (64, 720, 880, 1260)
+    draw.rounded_rectangle(
+        card_box,
+        radius=36,
+        fill=(10, 16, 28, 215),
+        outline=(255, 255, 255, 60),
+        width=2,
+    )
+
+    badge_text = f"{index + 1} / {total}"
+    draw.rounded_rectangle((104, 760, 240, 818), radius=16, fill=(37, 99, 235, 255))
+    draw.text((126, 770), badge_text, font=badge_font, fill=(255, 255, 255, 255))
+
+    lines = wrap_lines(draw, chunk, body_font, 710)
+    y = 865
+    for line in lines:
+        draw_outlined_text(draw, (104, y), line, body_font, fill=(255, 255, 255, 255), stroke_width=6)
+        y += 105
+
+    bar_x0, bar_y0, bar_x1, bar_y1 = 64, 1680, 880, 1704
+    draw.rounded_rectangle((bar_x0, bar_y0, bar_x1, bar_y1), radius=12, fill=(255, 255, 255, 55))
+    progress_w = int((bar_x1 - bar_x0) * ((index + 1) / max(total, 1)))
+    draw.rounded_rectangle(
+        (bar_x0, bar_y0, bar_x0 + max(progress_w, 24), bar_y1),
+        radius=12,
+        fill=(56, 189, 248, 255),
+    )
+
+    return frame.convert("RGB").resize((WIDTH, HEIGHT))
+
+
+def main():
+    os.makedirs("output", exist_ok=True)
+    script_path = "output/script.json"
+    out_path = "output/shorts.mp4"
+
+    title = "鉄道の雑学"
+    body_text = "山手線の豆知識をお届けします。"
+
+    if os.path.exists(script_path):
+        with open(script_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        title = clean_text(data.get("title", title)) or title
+        body_text = (
+            data.get("script")
+            or data.get("body")
+            or data.get("description")
+            or body_text
+        )
+
+    chunks = split_chunks(body_text, max_chars=22)
+    seconds_per_chunk = max(3.5, min(6.0, 36.0 / max(len(chunks), 1)))
+    frames_per_chunk = int(FPS * seconds_per_chunk)
+
+    bg_candidates = [
+        "output/bg.mp4",
+        "output/background.mp4",
+        "assets/bg.mp4",
+    ]
+    bg_video = next((p for p in bg_candidates if os.path.exists(p)), None)
+
+    font_path = find_font_path()
+    base_bg = make_base_background(bg_video)
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        frame_pattern = os.path.join(tmpdir, "frame_%05d.png")
+        frame_idx = 0
+
+        for i, chunk in enumerate(chunks):
+            img = render_frame(base_bg, title, chunk, i, len(chunks), font_path)
+            for _ in range(frames_per_chunk):
+                img.save(frame_pattern % frame_idx)
+                frame_idx += 1
+
+        cmd = [
+            "ffmpeg",
+            "-y",
+            "-framerate",
+            str(FPS),
+            "-i",
+            frame_pattern,
+            "-vf",
+            f"scale={WIDTH}:{HEIGHT},setsar=1",
+            "-aspect",
+            "9:16",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-crf",
+            "23",
+            "-preset",
+            "veryfast",
+            "-movflags",
+            "+faststart",
+            out_path,
+        ]
+        subprocess.run(cmd, check=True)
+
+    print("動画が完成しました！")
+    print(out_path)
+
+
+if __name__ == "__main__":
+    main()

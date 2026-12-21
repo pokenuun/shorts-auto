@@ -48,7 +48,6 @@ def split_chunks(text: str, max_chars: int = 44) -> list[str]:
     if not cleaned:
         return ["名古屋市交通局の雑学をチェック！"]
 
-    # 文末（。！？）と改行を最優先で区切る
     parts = re.split(r"(?<=[。！？!?])\s*|\n+", cleaned)
     chunks: list[str] = []
 
@@ -60,7 +59,6 @@ def split_chunks(text: str, max_chars: int = 44) -> list[str]:
             chunks.append(part)
             continue
 
-        # 長い文だけ「、」の後ろで結合（文節の途中ブツ切りを防止）
         subparts = re.split(r"(?<=、)", part)
         buf = ""
         for sp in subparts:
@@ -364,7 +362,8 @@ def main() -> None:
             filter_parts.append(f"[{idx}:v:0][{idx}:a:0]")
 
         filter_complex = (
-            f"{''.join(filter_parts)}concat=n={len(valid_segments)}:v=1:a=1[vout][aout]"
+            f"{''.join(filter_parts)}concat=n={len(valid_segments)}:v=1:a=1[vconcat][aout];"
+            f"[vconcat]scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease,pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2,setsar=1[vout]"
         )
 
         merge_cmd = [
@@ -377,6 +376,10 @@ def main() -> None:
             "[vout]",
             "-map",
             "[aout]",
+            "-aspect",
+            "9:16",
+            "-metadata:s:v:0",
+            "rotate=0",
             "-c:v",
             "libx264",
             "-pix_fmt",
@@ -395,8 +398,25 @@ def main() -> None:
         ]
         subprocess.run(merge_cmd, check=True)
 
+    probe = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=width,height,sample_aspect_ratio,display_aspect_ratio",
+            "-of",
+            "csv=p=0",
+            out_path,
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
     total_sec = get_media_duration(out_path)
-    print(f"動画が完成しました！尺: {total_sec:.2f}秒 / セグメント数: {len(valid_segments)}")
+    print(f"動画が完成しました！尺: {total_sec:.2f}秒 / 情報: {probe.stdout.strip()}")
 
 
 if __name__ == "__main__":

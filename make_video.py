@@ -10,6 +10,7 @@ WIDTH = 1080
 HEIGHT = 1920
 FPS = 30
 VOICE = "ja-JP-NanamiNeural"
+TTS_RATE = "+15%"
 
 FONT_CANDIDATES = [
     "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
@@ -42,11 +43,12 @@ def clean_text(text: str) -> str:
     return text.strip()
 
 
-def split_chunks(text: str, max_chars: int = 22) -> list[str]:
+def split_chunks(text: str, max_chars: int = 44) -> list[str]:
     cleaned = clean_text(text)
     if not cleaned:
         return ["名古屋市交通局の雑学をチェック！"]
 
+    # 文末（。！？）と改行を最優先で区切る
     parts = re.split(r"(?<=[。！？!?])\s*|\n+", cleaned)
     chunks: list[str] = []
 
@@ -54,23 +56,40 @@ def split_chunks(text: str, max_chars: int = 22) -> list[str]:
         part = part.strip()
         if not part:
             continue
-        while len(part) > max_chars:
-            cut = part[:max_chars]
-            chunks.append(cut)
-            part = part[max_chars:].lstrip()
-        if part:
+        if len(part) <= max_chars:
             chunks.append(part)
+            continue
+
+        # 長い文だけ「、」の後ろで結合（文節の途中ブツ切りを防止）
+        subparts = re.split(r"(?<=、)", part)
+        buf = ""
+        for sp in subparts:
+            if not sp:
+                continue
+            if len(buf + sp) <= max_chars:
+                buf += sp
+            else:
+                if buf:
+                    chunks.append(buf.strip())
+                buf = sp
+        if buf.strip():
+            chunks.append(buf.strip())
 
     if not chunks:
         chunks = ["名古屋市交通局の雑学をチェック！"]
 
-    # 途中で切れた印象を防ぐ締めチャンク
     if not chunks[-1].endswith(("！", "!", "。", "ね", "よ")):
         chunks.append("最後までご視聴ありがとうございました！")
     return chunks[:10]
 
 
-def wrap_lines(draw: ImageDraw.ImageDraw, text: str, font, max_width: int) -> list[str]:
+def wrap_lines(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    font,
+    max_width: int,
+    max_lines: int = 3,
+) -> list[str]:
     lines: list[str] = []
     current = ""
     for ch in text:
@@ -83,7 +102,7 @@ def wrap_lines(draw: ImageDraw.ImageDraw, text: str, font, max_width: int) -> li
             current = ch
     if current:
         lines.append(current)
-    return lines[:3]
+    return lines[:max_lines]
 
 
 def draw_outlined_text(
@@ -156,10 +175,9 @@ def render_frame(
 
     region_font = load_font(font_path, 30)
     title_font = load_font(font_path, 42)
-    body_font = load_font(font_path, 64)
+    body_font = load_font(font_path, 58)
     badge_font = load_font(font_path, 32)
 
-    # ジャンル表示（名古屋市交通局 / 中京圏）
     draw.rounded_rectangle((64, 92, 340, 140), radius=16, fill=(14, 116, 144, 240))
     draw.text((86, 100), clean_text(region)[:12], font=region_font, fill=(255, 255, 255, 255))
 
@@ -171,7 +189,7 @@ def render_frame(
         outline=(90, 155, 255, 200),
         width=3,
     )
-    title_lines = wrap_lines(draw, title, title_font, 790)
+    title_lines = wrap_lines(draw, title, title_font, 790, max_lines=1)
     draw_outlined_text(
         draw,
         (100, 196),
@@ -181,7 +199,7 @@ def render_frame(
         stroke_width=4,
     )
 
-    card_box = (64, 720, 880, 1260)
+    card_box = (64, 680, 880, 1340)
     draw.rounded_rectangle(
         card_box,
         radius=36,
@@ -191,14 +209,14 @@ def render_frame(
     )
 
     badge_text = f"{index + 1} / {total}"
-    draw.rounded_rectangle((104, 760, 240, 818), radius=16, fill=(37, 99, 235, 255))
-    draw.text((126, 770), badge_text, font=badge_font, fill=(255, 255, 255, 255))
+    draw.rounded_rectangle((104, 720, 240, 778), radius=16, fill=(37, 99, 235, 255))
+    draw.text((126, 730), badge_text, font=badge_font, fill=(255, 255, 255, 255))
 
-    lines = wrap_lines(draw, chunk, body_font, 710)
-    y = 865
+    lines = wrap_lines(draw, chunk, body_font, 710, max_lines=4)
+    y = 825
     for line in lines:
         draw_outlined_text(draw, (104, y), line, body_font, fill=(255, 255, 255, 255), stroke_width=6)
-        y += 105
+        y += 108
 
     bar_x0, bar_y0, bar_x1, bar_y1 = 64, 1680, 880, 1704
     draw.rounded_rectangle((bar_x0, bar_y0, bar_x1, bar_y1), radius=12, fill=(255, 255, 255, 55))
@@ -215,7 +233,7 @@ def render_frame(
 async def _synthesize_tts(text: str, out_mp3: str) -> None:
     import edge_tts
 
-    communicate = edge_tts.Communicate(text=text, voice=VOICE)
+    communicate = edge_tts.Communicate(text=text, voice=VOICE, rate=TTS_RATE)
     await communicate.save(out_mp3)
 
 
@@ -264,7 +282,7 @@ def main() -> None:
         title = clean_text(data.get("title", title)) or title
         body_text = data.get("script") or data.get("body") or data.get("description") or body_text
 
-    chunks = split_chunks(body_text, max_chars=22)
+    chunks = split_chunks(body_text, max_chars=44)
 
     bg_candidates = ["output/bg.mp4", "output/background.mp4", "assets/bg.mp4"]
     bg_video = next((p for p in bg_candidates if os.path.exists(p)), None)
@@ -286,12 +304,12 @@ def main() -> None:
             has_voice = generate_chunk_voice(chunk, seg_audio_path)
             if has_voice:
                 try:
-                    duration = max(1.2, get_media_duration(seg_audio_path) + 0.35)
+                    duration = max(1.0, get_media_duration(seg_audio_path) + 0.03)
                 except Exception:
                     has_voice = False
-                    duration = 3.5
+                    duration = 3.0
             else:
-                duration = 3.5
+                duration = 3.0
 
             cmd = [
                 "ffmpeg",
@@ -339,7 +357,6 @@ def main() -> None:
         if not valid_segments:
             raise RuntimeError("有効な動画セグメントが生成できませんでした")
 
-        # concatフィルタで再エンコード結合（途中終了・タイムスタンプ崩れを防止）
         inputs: list[str] = []
         filter_parts: list[str] = []
         for idx, seg in enumerate(valid_segments):

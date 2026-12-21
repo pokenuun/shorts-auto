@@ -1,36 +1,52 @@
 import os
+import json
 import subprocess
+import textwrap
 
 def make_video():
-    os.makedirs("output", exist_ok=True)
-
     video = "output/background.webm"
     script = "output/script.json"
     output = "output/shorts.mp4"
 
-    if not os.path.exists(video):
-        print("動画素材がありません")
+    if not os.path.exists(video) or not os.path.exists(script):
+        print("動画素材または台本がありません")
         return
-
-    if not os.path.exists(script):
-        print("台本がありません")
-        return
-
-    import json
 
     with open(script, "r", encoding="utf-8") as f:
         data = json.load(f)
 
-    title = data["title"]
-    text = data["script"]
+    caption = "\n".join(
+        textwrap.wrap(data["script"], width=14)
+    )
 
-    # 字幕用テキストを作成
     with open("output/captions.txt", "w", encoding="utf-8") as f:
-        f.write(text)
+        f.write(caption)
 
-    print("タイトル:", title)
-    print("字幕原稿を準備しました")
-    print("次の工程で動画に字幕を合成します")
+    command = [
+        "ffmpeg", "-y",
+        "-stream_loop", "-1",
+        "-i", video,
+        "-t", "40",
+        "-vf",
+        "scale=1080:1920:force_original_aspect_ratio=increase,"
+        "crop=1080:1920,"
+        "drawtext=fontfile=/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc:"
+        "textfile=output/captions.txt:"
+        "fontcolor=white:fontsize=52:"
+        "borderw=3:bordercolor=black:"
+        "x=(w-text_w)/2:y=(h-text_h)/2:"
+        "box=1:boxcolor=black@0.45:boxborderw=25",
+        "-an",
+        "-c:v", "libx264",
+        "-pix_fmt", "yuv420p",
+        "-r", "30",
+        output
+    ]
+
+    subprocess.run(command, check=True)
+
+    print("動画が完成しました！")
+    print(output)
 
 if __name__ == "__main__":
     make_video()

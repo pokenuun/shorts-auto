@@ -1,3 +1,4 @@
+
 name: 作成してアップロードする
 
 permissions:
@@ -6,11 +7,13 @@ permissions:
 on:
   workflow_dispatch:
   schedule:
-    - cron: "0 9 * * *" # 毎日 18:00 JST (UTC+9)
+    - cron: "0 23 * * *" # 毎日 8:00 JST
+    - cron: "0 9 * * *"  # 毎日 18:00 JST
 
 jobs:
   build-and-upload:
     runs-on: ubuntu-latest
+
     steps:
       - name: リポジトリを取得する
         uses: actions/checkout@v4
@@ -32,10 +35,8 @@ jobs:
         run: |
           set -e
           python -m pip install --upgrade pip
-          if [ -f requirements.txt ]; then
-            pip install -r requirements.txt
-          fi
-          pip install pillow edge-tts google-api-python-client google-auth google-genai
+          pip install -r requirements.txt
+          pip install pillow edge-tts google-api-python-client google-auth google-genai requests
 
       - name: スクリプトを生成する
         env:
@@ -53,6 +54,7 @@ jobs:
         run: |
           set -e
           python make_video.py
+          test -s output/shorts.mp4
           ls -lh output/shorts.mp4
 
       - name: YouTubeにアップロードする

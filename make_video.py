@@ -1,89 +1,219 @@
-import glob
 import json
 import os
+import re
 import subprocess
-import textwrap
+import tempfile
+from pathlib import Path
+from PIL import Image, ImageDraw, ImageFont
+
+WIDTH = 1080
+HEIGHT = 1920
+FPS = 30
+
+FONT_CANDIDATES = [
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJKjp-Bold.otf",
+    "/usr/share/fonts/truetype/noto/NotoSansCJK-Bold.ttc",
+    "/usr/share/fonts/truetype/fonts-japanese-gothic.ttf",
+]
 
 
-def find_video() -> str | None:
-    for path in ["output/background.webm", "output/video.mp4", "assets/fallback.mp4"]:
-        if os.path.exists(path) and os.path.getsize(path) > 0:
-            return path
-    mp4s = sorted(glob.glob("output/*.mp4")) + sorted(glob.glob("output/*.webm"))
-    return mp4s[0] if mp4s else None
-
-
-def find_caption() -> str:
-    script_path = "output/script.json"
-    if os.path.exists(script_path) and os.path.getsize(script_path) > 0:
-        try:
-            with open(script_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            text = str(data.get("script") or data.get("title") or "Daily Railway Shorts")
-            return "\n".join(textwrap.wrap(text, width=14))
-        except Exception:
-            pass
-    return "Daily Railway Shorts"
-
-
-def find_font() -> str | None:
-    candidates = [
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/opentype/noto/NotoSansCJKjp-Regular.otf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    ]
-    for path in candidates:
+def find_font_path() -> str | None:
+    for path in FONT_CANDIDATES:
         if os.path.exists(path):
             return path
     return None
 
 
-def make_video() -> None:
+def load_font(font_path: str | None, size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    if font_path:
+        try:
+            return ImageFont.truetype(font_path, size=size)
+        except OSError:
+            pass
+    return ImageFont.load_default()
+
+
+def clean_text(text: str) -> str:
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\uFFFD]", "", text)
+    text = re.sub(r"[ \t]+", " ", text)
+    return text.strip()
+
+
+def split_chunks(text: str, max_chars: int = 24) -> list[str]:
+    cleaned = clean_text(text)
+    if not cleaned:
+        return ["鉄道の雑学をチェック！"]
+
+    parts = re.split(r"(?<=[。！？!?])\s*|\n+", cleaned)
+    chunks: list[str] = []
+
+    for part in parts:
+        part = part.strip()
+        if not part:
+            continue
+        while len(part) > max_chars:
+            cut = part[:max_chars]
+            chunks.append(cut)
+            part = part[max_chars:].lstrip()
+        if part:
+            chunks.append(part)
+
+    return chunks[:8] if chunks else ["鉄道の雑学をチェック！"]
+
+
+def wrap_lines(draw: ImageDraw.ImageDraw, text: str, font, max_width: int) -> list[str]:
+    lines: list[str] = []
+    current = ""
+    for ch in text:
+        trial = current + ch
+        bbox = draw.textbbox((0, 0), trial, font=font)
+        if bbox[2] - bbox[0] <= max_width or not current:
+            current = trial
+        else:
+            lines.append(current)
+            current = ch
+    if current:
+        lines.append(current)
+    return lines[:3]
+
+
+def draw_outlined_text(draw: ImageDraw.ImageDraw, xy: tuple[int, int], text: str, font, fill, stroke_fill=(10, 15, 28, 255), stroke_width=6):
+    x, y = xy
+    for dx in range(-stroke_width, stroke_width + 1):
+        for dy in range(-stroke_width, stroke_width + 1):
+            if dx == 0 and dy == 0:
+                continue
+            if dx * dx + dy * dy <= stroke_width * stroke_width:
+                draw.text((x + dx, y + dy), text, font=font, fill=stroke_fill)
+    draw.text((x, y), text, font=font, fill=fill)
+
+
+def make_base_background(bg_video_path: str | None) -> Image.Image:
+    if bg_video_path and os.path.exists(bg_video_path):
+        with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
+            frame_path = tmp.name
+        try:
+            cmd = [
+                "ffmpeg", "-y", "-i", bg_video_path,
+                "-frames:v", "1",
+                "-vf", f"scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=increase,crop={WIDTH}:{HEIGHT},boxblur=10:2",
+                frame_path,
+            ]
+            subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            img = Image.open(frame_path).convert("RGBA")
+            overlay = Image.new("RGBA", (WIDTH, HEIGHT), (10, 16, 30, 130))
+            return Image.alpha_composite(img, overlay)
+        except Exception:
+            pass
+        finally:
+            if os.path.exists(frame_path):
+                os.remove(frame_path)
+
+    # フォールバック：落ち着いた濃紺グラデーション
+    img = Image.new("RGBA", (WIDTH, HEIGHT), (12, 20, 38, 255))
+    draw = ImageDraw.Draw(img)
+    for y in range(HEIGHT):
+        ratio = y / HEIGHT
+        r = int(12 + ratio * 18)
+        g = int(22 + ratio * 34)
+        b = int(44 + ratio * 52)
+        draw.line([(0, y), (WIDTH, y)], fill=(r, g, b, 255))
+    return img
+
+
+def render_frame(base_bg: Image.Image, title: str, chunk: str, index: int, total: int, font_path: str | None) -> Image.Image:
+    frame = base_bg.copy()
+    draw = ImageDraw.Draw(frame)
+
+    title_font = load_font(font_path, 44)
+    body_font = load_font(font_path, 66)
+    badge_font = load_font(font_path, 32)
+
+    # 上部ヘッダー帯（右側UIと被らない幅）
+    header_box = (64, 150, 910, 290)
+    draw.rounded_rectangle(header_box, radius=28, fill=(20, 34, 62, 220), outline=(90, 155, 255, 200), width=3)
+    title_lines = wrap_lines(draw, title, title_font, 790)
+    draw_outlined_text(draw, (100, 185), title_lines[0], title_font, fill=(240, 248, 255, 255), stroke_width=4)
+
+    # 中央テロップカード（右側のいいね/共有/保存ボタンを避けて左寄せ）
+    card_box = (64, 720, 880, 1260)
+    draw.rounded_rectangle(card_box, radius=36, fill=(10, 16, 28, 215), outline=(255, 255, 255, 60), width=2)
+
+    badge_text = f"{index + 1} / {total}"
+    draw.rounded_rectangle((104, 760, 240, 818), radius=16, fill=(37, 99, 235, 255))
+    draw.text((126, 770), badge_text, font=badge_font, fill=(255, 255, 255, 255))
+
+    lines = wrap_lines(draw, chunk, body_font, 710)
+    y = 865
+    for line in lines:
+        draw_outlined_text(draw, (104, y), line, body_font, fill=(255, 255, 255, 255), stroke_width=6)
+        y += 105
+
+    # 下部プログレスバー
+    bar_x0, bar_y0, bar_x1, bar_y1 = 64, 1680, 880, 1704
+    draw.rounded_rectangle((bar_x0, bar_y0, bar_x1, bar_y1), radius=12, fill=(255, 255, 255, 55))
+    progress_w = int((bar_x1 - bar_x0) * ((index + 1) / max(total, 1)))
+    draw.rounded_rectangle((bar_x0, bar_y0, bar_x0 + max(progress_w, 24), bar_y1), radius=12, fill=(56, 189, 248, 255))
+
+    return frame.convert("RGB")
+
+
+def main():
     os.makedirs("output", exist_ok=True)
-    video = find_video()
-    if not video:
-        print("動画素材がありません")
-        return
+    script_path = "output/script.json"
+    out_path = "output/shorts.mp4"
 
-    caption = find_caption()
-    caption_path = "output/captions.txt"
-    with open(caption_path, "w", encoding="utf-8") as f:
-        f.write(caption)
+    title = "鉄道の雑学"
+    body_text = "山手線の豆知識をお届けします。"
 
-    output = "output/shorts.mp4"
-    vf = (
-        "scale=1080:1920:force_original_aspect_ratio=increase,"
-        "crop=1080:1920"
-    )
-    font = find_font()
-    if font:
-        vf += (
-            f",drawtext=fontfile={font}:"
-            f"textfile={caption_path}:"
-            "fontcolor=white:fontsize=52:"
-            "borderw=3:bordercolor=black:"
-            "x=(w-text_w)/2:y=(h-text_h)/2:"
-            "box=1:boxcolor=black@0.45:boxborderw=25"
-        )
+    if os.path.exists(script_path):
+        with open(script_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        title = clean_text(data.get("title", title)) or title
+        body_text = data.get("script") or data.get("body") or data.get("description") or body_text
 
-    command = [
-        "ffmpeg", "-y",
-        "-stream_loop", "-1",
-        "-i", video,
-        "-t", "40",
-        "-vf", vf,
-        "-an",
-        "-c:v", "libx264",
-        "-pix_fmt", "yuv420p",
-        "-r", "30",
-        output,
+    chunks = split_chunks(body_text, max_chars=22)
+    seconds_per_chunk = max(3.5, min(6.0, 36.0 / max(len(chunks), 1)))
+    frames_per_chunk = int(FPS * seconds_per_chunk)
+
+    bg_candidates = [
+        "output/bg.mp4",
+        "output/background.mp4",
+        "assets/bg.mp4",
     ]
+    bg_video = next((p for p in bg_candidates if os.path.exists(p)), None)
 
-    subprocess.run(command, check=True)
+    font_path = find_font_path()
+    base_bg = make_base_background(bg_video)
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        frame_pattern = os.path.join(tmpdir, "frame_%05d.png")
+        frame_idx = 0
+
+        for i, chunk in enumerate(chunks):
+            img = render_frame(base_bg, title, chunk, i, len(chunks), font_path)
+            for _ in range(frames_per_chunk):
+                img.save(frame_pattern % frame_idx)
+                frame_idx += 1
+
+        cmd = [
+            "ffmpeg", "-y",
+            "-framerate", str(FPS),
+            "-i", frame_pattern,
+            "-c:v", "libx264",
+            "-pix_fmt", "yuv420p",
+            "-crf", "23",
+            "-preset", "veryfast",
+            "-movflags", "+faststart",
+            out_path,
+        ]
+        subprocess.run(cmd, check=True)
+
     print("動画が完成しました！")
-    print(output)
+    print(out_path)
 
 
 if __name__ == "__main__":
-    make_video()
+    main()

@@ -1,45 +1,60 @@
-name: Daily Railway Shorts
+name: 作成してアップロードする
 
 on:
-  schedule:
-    - cron: "0 0 * * *"
   workflow_dispatch:
+  schedule:
+    - cron: "0 9 * * *" # 毎日 18:00 JST (UTC+9)
 
 jobs:
-  make-and-upload:
+  build-and-upload:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Get repository
+      - name: リポジトリを取得する
         uses: actions/checkout@v4
 
-      - name: Set up Python
+      - name: Pythonをセットアップする
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
-      - name: Install FFmpeg
+      - name: FFmpegと日本語フォントをインストールする
         run: |
+          set -e
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-noto-cjk
 
-      - name: Install packages
-        run: pip install -r requirements.txt
+      - name: パッケージをインストールする
+        run: |
+          set -e
+          python -m pip install --upgrade pip
+          if [ -f requirements.txt ]; then
+            pip install -r requirements.txt
+          fi
+          pip install pillow edge-tts google-api-python-client google-auth
 
-      - name: Generate script
-        run: python main.py
+      - name: スクリプトを生成する
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          set -e
+          python main.py
 
-      - name: Get video
-        run: python get_video.py
+      - name: 素材を取得する
+        run: |
+          set -e
+          python get_video.py
 
-      - name: Make video
-        run: python make_video.py
+      - name: 動画を作成する
+        run: |
+          set -e
+          python make_video.py
+          ls -lh output/shorts.mp4
 
-      - name: Upload to YouTube
-        run: python upload_youtube.py
+      - name: YouTubeにアップロードする
         env:
           YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
           YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
           YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+        run: |
+          set -e
+          python upload_youtube.py

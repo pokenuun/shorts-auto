@@ -207,8 +207,8 @@ async def _synthesize_tts(text: str, out_mp3: str) -> None:
     await communicate.save(out_mp3)
 
 
-def generate_voice(narration_text: str, out_mp3: str) -> bool:
-    cleaned = clean_text(narration_text)
+def generate_chunk_voice(text: str, out_mp3: str) -> bool:
+    cleaned = clean_text(text)
     if not cleaned:
         return False
     try:
@@ -231,14 +231,13 @@ def get_audio_duration(audio_path: str) -> float:
         audio_path,
     ]
     res = subprocess.run(cmd, capture_output=True, text=True, check=True)
-    return max(1.0, float(res.stdout.strip()))
+    return max(0.5, float(res.stdout.strip()))
 
 
 def main():
     os.makedirs("output", exist_ok=True)
     script_path = "output/script.json"
     out_path = "output/shorts.mp4"
-    voice_path = "output/narration.mp3"
 
     title = "鉄道の雑学"
     body_text = "山手線の豆知識をお届けします。"
@@ -255,15 +254,6 @@ def main():
         )
 
     chunks = split_chunks(body_text, max_chars=22)
-    has_voice = generate_voice(body_text, voice_path)
-
-    if has_voice:
-        total_duration = get_audio_duration(voice_path)
-        seconds_per_chunk = max(1.5, total_duration / max(len(chunks), 1))
-    else:
-        seconds_per_chunk = max(3.5, min(6.0, 36.0 / max(len(chunks), 1)))
-
-    frames_per_chunk = max(1, int(FPS * seconds_per_chunk))
 
     bg_candidates = [
         "output/bg.mp4",
@@ -276,51 +266,104 @@ def main():
     base_bg = make_base_background(bg_video)
 
     with tempfile.TemporaryDirectory() as tmpdir:
-        frame_pattern = os.path.join(tmpdir, "frame_%05d.png")
-        frame_idx = 0
+        segment_paths: list[str] = []
 
         for i, chunk in enumerate(chunks):
+            seg_img_path = os.path.join(tmpdir, f"seg_{i:03d}.png")
+            seg_audio_path = os.path.join(tmpdir, f"seg_{i:03d}.mp3")
+            seg_video_path = os.path.join(tmpdir, f"seg_{i:03d}.mp4")
+
             img = render_frame(base_bg, title, chunk, i, len(chunks), font_path)
-            for _ in range(frames_per_chunk):
-                img.save(frame_pattern % frame_idx)
-                frame_idx += 1
+            img.save(seg_img_path)
 
-        cmd = [
-            "ffmpeg",
-            "-y",
-            "-framerate",
-            str(FPS),
-            "-i",
-            frame_pattern,
-        ]
+            has_voice = generate_chunk_voice(chunk, seg_audio_path)
+            if has_voice:
+                duration = get_audio_duration(seg_audio_path) + 0.25
+                cmd = [
+                    "ffmpeg",
+                    "-y",
+                    "-loop",
+                    "1",
+                    "-i",
+                    seg_img_path,
+                    "-i",
+                    seg_audio_path,
+                    "-vf",
+                    f"scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease,pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2,setsar=1",
+                    "-t",
+                    f"{duration:.3f}",
+                    "-r",
+                    str(FPS),
+                    "-c:v",
+                    "libx264",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "192k",
+                    "-ar",
+                    "44100",
+                    "-ac",
+                    "2",
+                    seg_video_path,
+                ]
+            else:
+                duration = 3.5
+                cmd = [
+                    "ffmpeg",
+                    "-y",
+                    "-loop",
+                    "1",
+                    "-i",
+                    seg_img_path,
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "anullsrc=r=44100:cl=stereo",
+                    "-vf",
+                    f"scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease,pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2,setsar=1",
+                    "-t",
+                    f"{duration:.3f}",
+                    "-r",
+                    str(FPS),
+                    "-c:v",
+                    "libx264",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "192k",
+                    seg_video_path,
+                ]
 
-        if has_voice:
-            cmd.extend(["-i", voice_path])
+            subprocess.run(cmd, check=True)
+            segment_paths.append(seg_video_path)
 
-        cmd.extend([
-            "-vf",
-            f"scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease,pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2,setsar=1",
-            "-s",
-            f"{WIDTH}x{HEIGHT}",
-            "-aspect",
-            "9:16",
-            "-c:v",
-            "libx264",
-            "-pix_fmt",
-            "yuv420p",
-            "-crf",
-            "23",
-            "-preset",
-            "veryfast",
-            "-movflags",
-            "+faststart",
-        ])
+        concat_list_path = os.path.join(tmpdir, "concat.txt")
+        with open(concat_list_path, "w", encoding="utf-8") as f:
+            for p in segment_paths:
+                f.write(f"file '{p}'\n")
 
-        if has_voice:
-            cmd.extend(["-c:a", "aac", "-b:a", "192k", "-shortest"])
-
-        cmd.append(out_path)
-        subprocess.run(cmd, check=True)
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-y",
+                "-f",
+                "concat",
+                "-safe",
+                "0",
+                "-i",
+                concat_list_path,
+                "-c",
+                "copy",
+                "-movflags",
+                "+faststart",
+                out_path,
+            ],
+            check=True,
+        )
 
     probe = subprocess.run(
         [

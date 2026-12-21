@@ -1,5 +1,8 @@
 name: 作成してアップロードする
 
+permissions:
+  contents: write
+
 on:
   workflow_dispatch:
   schedule:
@@ -11,6 +14,8 @@ jobs:
     steps:
       - name: リポジトリを取得する
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Pythonをセットアップする
         uses: actions/setup-python@v5
@@ -30,7 +35,7 @@ jobs:
           if [ -f requirements.txt ]; then
             pip install -r requirements.txt
           fi
-          pip install pillow edge-tts google-api-python-client google-auth
+          pip install pillow edge-tts google-api-python-client google-auth google-genai
 
       - name: スクリプトを生成する
         env:
@@ -58,3 +63,15 @@ jobs:
         run: |
           set -e
           python upload_youtube.py
+
+      - name: 履歴を保存する
+        run: |
+          set -e
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -f output/used_topics.json
+          if ! git diff --staged --quiet; then
+            git commit -m "chore: update used_topics.json"
+            git pull --rebase origin "${GITHUB_REF_NAME:-main}"
+            git push origin "HEAD:${GITHUB_REF_NAME:-main}"
+          fi

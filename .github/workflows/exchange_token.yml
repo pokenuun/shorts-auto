@@ -1,45 +1,24 @@
-name: Daily Railway Shorts
-
+name: Exchange YouTube Token
 on:
-  schedule:
-    - cron: "0 0 * * *"
   workflow_dispatch:
-
+    inputs:
+      auth_code:
+        description: "Authorization code from Google OAuth"
+        required: true
+        type: string
 jobs:
-  make-and-upload:
+  exchange:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Get repository
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Install FFmpeg
+      - name: Exchange code for tokens
+        env:
+          CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          AUTH_CODE: ${{ inputs.auth_code }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg fonts-noto-cjk
-
-      - name: Install packages
-        run: pip install -r requirements.txt
-
-      - name: Generate script
-        run: python main.py
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-
-      - name: Get video
-        run: python get_video.py
-
-      - name: Make video
-        run: python make_video.py
-
-      - name: Upload to YouTube
-        run: python upload_youtube.py
-        env:
-          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
-          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
-          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+          curl -s -X POST https://oauth2.googleapis.com/token \
+            -d "code=${AUTH_CODE}" \
+            -d "client_id=${CLIENT_ID}" \
+            -d "client_secret=${CLIENT_SECRET}" \
+            -d "redirect_uri=http://localhost" \
+            -d "grant_type=authorization_code"

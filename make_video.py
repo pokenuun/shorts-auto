@@ -45,7 +45,7 @@ def clean_text(text: str) -> str:
 def split_chunks(text: str, max_chars: int = 22) -> list[str]:
     cleaned = clean_text(text)
     if not cleaned:
-        return ["鉄道の雑学をチェック！"]
+        return ["名古屋市交通局の雑学をチェック！"]
 
     parts = re.split(r"(?<=[。！？!?])\s*|\n+", cleaned)
     chunks: list[str] = []
@@ -61,7 +61,13 @@ def split_chunks(text: str, max_chars: int = 22) -> list[str]:
         if part:
             chunks.append(part)
 
-    return chunks[:8] if chunks else ["鉄道の雑学をチェック！"]
+    if not chunks:
+        chunks = ["名古屋市交通局の雑学をチェック！"]
+
+    # 途中で切れた印象を防ぐ締めチャンク
+    if not chunks[-1].endswith(("！", "!", "。", "ね", "よ")):
+        chunks.append("最後までご視聴ありがとうございました！")
+    return chunks[:10]
 
 
 def wrap_lines(draw: ImageDraw.ImageDraw, text: str, font, max_width: int) -> list[str]:
@@ -138,6 +144,7 @@ def make_base_background(bg_video_path: str | None) -> Image.Image:
 
 def render_frame(
     base_bg: Image.Image,
+    region: str,
     title: str,
     chunk: str,
     index: int,
@@ -147,11 +154,16 @@ def render_frame(
     frame = base_bg.copy()
     draw = ImageDraw.Draw(frame)
 
-    title_font = load_font(font_path, 44)
-    body_font = load_font(font_path, 66)
+    region_font = load_font(font_path, 30)
+    title_font = load_font(font_path, 42)
+    body_font = load_font(font_path, 64)
     badge_font = load_font(font_path, 32)
 
-    header_box = (64, 150, 910, 290)
+    # ジャンル表示（名古屋市交通局 / 中京圏）
+    draw.rounded_rectangle((64, 92, 340, 140), radius=16, fill=(14, 116, 144, 240))
+    draw.text((86, 100), clean_text(region)[:12], font=region_font, fill=(255, 255, 255, 255))
+
+    header_box = (64, 158, 910, 298)
     draw.rounded_rectangle(
         header_box,
         radius=28,
@@ -162,7 +174,7 @@ def render_frame(
     title_lines = wrap_lines(draw, title, title_font, 790)
     draw_outlined_text(
         draw,
-        (100, 185),
+        (100, 196),
         title_lines[0],
         title_font,
         fill=(240, 248, 255, 255),
@@ -211,15 +223,17 @@ def generate_chunk_voice(text: str, out_mp3: str) -> bool:
     cleaned = clean_text(text)
     if not cleaned:
         return False
-    try:
-        asyncio.run(_synthesize_tts(cleaned, out_mp3))
-        return os.path.exists(out_mp3) and os.path.getsize(out_mp3) > 0
-    except Exception as e:
-        print(f"TTS生成スキップ: {e}")
-        return False
+    for _ in range(2):
+        try:
+            asyncio.run(_synthesize_tts(cleaned, out_mp3))
+            if os.path.exists(out_mp3) and os.path.getsize(out_mp3) > 0:
+                return True
+        except Exception as e:
+            print(f"TTS再試行/スキップ: {e}")
+    return False
 
 
-def get_audio_duration(audio_path: str) -> float:
+def get_media_duration(path: str) -> float:
     cmd = [
         "ffprobe",
         "-v",
@@ -228,167 +242,144 @@ def get_audio_duration(audio_path: str) -> float:
         "format=duration",
         "-of",
         "default=noprint_wrappers=1:nokey=1",
-        audio_path,
+        path,
     ]
     res = subprocess.run(cmd, capture_output=True, text=True, check=True)
-    return max(0.5, float(res.stdout.strip()))
+    return float(res.stdout.strip())
 
 
-def main():
+def main() -> None:
     os.makedirs("output", exist_ok=True)
     script_path = "output/script.json"
     out_path = "output/shorts.mp4"
 
-    title = "鉄道の雑学"
-    body_text = "山手線の豆知識をお届けします。"
+    region = "名古屋市交通局"
+    title = "名古屋市営地下鉄の雑学"
+    body_text = "名城線は日本で唯一の地下鉄環状線です。右回りと左回りで案内が分かれ、市内の主要エリアを結びます。"
 
     if os.path.exists(script_path):
         with open(script_path, "r", encoding="utf-8") as f:
             data = json.load(f)
+        region = clean_text(data.get("region", region)) or region
         title = clean_text(data.get("title", title)) or title
-        body_text = (
-            data.get("script")
-            or data.get("body")
-            or data.get("description")
-            or body_text
-        )
+        body_text = data.get("script") or data.get("body") or data.get("description") or body_text
 
     chunks = split_chunks(body_text, max_chars=22)
 
-    bg_candidates = [
-        "output/bg.mp4",
-        "output/background.mp4",
-        "assets/bg.mp4",
-    ]
+    bg_candidates = ["output/bg.mp4", "output/background.mp4", "assets/bg.mp4"]
     bg_video = next((p for p in bg_candidates if os.path.exists(p)), None)
 
     font_path = find_font_path()
     base_bg = make_base_background(bg_video)
 
     with tempfile.TemporaryDirectory() as tmpdir:
-        segment_paths: list[str] = []
+        valid_segments: list[str] = []
 
         for i, chunk in enumerate(chunks):
             seg_img_path = os.path.join(tmpdir, f"seg_{i:03d}.png")
             seg_audio_path = os.path.join(tmpdir, f"seg_{i:03d}.mp3")
             seg_video_path = os.path.join(tmpdir, f"seg_{i:03d}.mp4")
 
-            img = render_frame(base_bg, title, chunk, i, len(chunks), font_path)
+            img = render_frame(base_bg, region, title, chunk, i, len(chunks), font_path)
             img.save(seg_img_path)
 
             has_voice = generate_chunk_voice(chunk, seg_audio_path)
             if has_voice:
-                duration = get_audio_duration(seg_audio_path) + 0.25
-                cmd = [
-                    "ffmpeg",
-                    "-y",
-                    "-loop",
-                    "1",
-                    "-i",
-                    seg_img_path,
-                    "-i",
-                    seg_audio_path,
-                    "-vf",
-                    f"scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease,pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2,setsar=1",
-                    "-t",
-                    f"{duration:.3f}",
-                    "-r",
-                    str(FPS),
-                    "-c:v",
-                    "libx264",
-                    "-pix_fmt",
-                    "yuv420p",
-                    "-c:a",
-                    "aac",
-                    "-b:a",
-                    "192k",
-                    "-ar",
-                    "44100",
-                    "-ac",
-                    "2",
-                    seg_video_path,
-                ]
+                try:
+                    duration = max(1.2, get_media_duration(seg_audio_path) + 0.35)
+                except Exception:
+                    has_voice = False
+                    duration = 3.5
             else:
                 duration = 3.5
-                cmd = [
-                    "ffmpeg",
-                    "-y",
-                    "-loop",
-                    "1",
-                    "-i",
-                    seg_img_path,
-                    "-f",
-                    "lavfi",
-                    "-i",
-                    "anullsrc=r=44100:cl=stereo",
-                    "-vf",
-                    f"scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease,pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2,setsar=1",
-                    "-t",
-                    f"{duration:.3f}",
-                    "-r",
-                    str(FPS),
-                    "-c:v",
-                    "libx264",
-                    "-pix_fmt",
-                    "yuv420p",
-                    "-c:a",
-                    "aac",
-                    "-b:a",
-                    "192k",
-                    seg_video_path,
-                ]
 
-            subprocess.run(cmd, check=True)
-            segment_paths.append(seg_video_path)
-
-        concat_list_path = os.path.join(tmpdir, "concat.txt")
-        with open(concat_list_path, "w", encoding="utf-8") as f:
-            for p in segment_paths:
-                f.write(f"file '{p}'\n")
-
-        subprocess.run(
-            [
+            cmd = [
                 "ffmpeg",
                 "-y",
-                "-f",
-                "concat",
-                "-safe",
-                "0",
+                "-loop",
+                "1",
                 "-i",
-                concat_list_path,
-                "-c",
-                "copy",
-                "-movflags",
-                "+faststart",
-                out_path,
-            ],
-            check=True,
+                seg_img_path,
+            ]
+            if has_voice:
+                cmd.extend(["-i", seg_audio_path])
+            else:
+                cmd.extend(["-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo"])
+
+            cmd.extend([
+                "-vf",
+                f"scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease,pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2,setsar=1",
+                "-t",
+                f"{duration:.3f}",
+                "-r",
+                str(FPS),
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-crf",
+                "23",
+                "-preset",
+                "veryfast",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                "-ar",
+                "44100",
+                "-ac",
+                "2",
+                seg_video_path,
+            ])
+            subprocess.run(cmd, check=True)
+
+            if os.path.exists(seg_video_path) and get_media_duration(seg_video_path) >= 0.8:
+                valid_segments.append(seg_video_path)
+
+        if not valid_segments:
+            raise RuntimeError("有効な動画セグメントが生成できませんでした")
+
+        # concatフィルタで再エンコード結合（途中終了・タイムスタンプ崩れを防止）
+        inputs: list[str] = []
+        filter_parts: list[str] = []
+        for idx, seg in enumerate(valid_segments):
+            inputs.extend(["-i", seg])
+            filter_parts.append(f"[{idx}:v:0][{idx}:a:0]")
+
+        filter_complex = (
+            f"{''.join(filter_parts)}concat=n={len(valid_segments)}:v=1:a=1[vout][aout]"
         )
 
-    probe = subprocess.run(
-        [
-            "ffprobe",
-            "-v",
-            "error",
-            "-select_streams",
-            "v:0",
-            "-show_entries",
-            "stream=width,height",
-            "-of",
-            "csv=p=0",
+        merge_cmd = [
+            "ffmpeg",
+            "-y",
+            *inputs,
+            "-filter_complex",
+            filter_complex,
+            "-map",
+            "[vout]",
+            "-map",
+            "[aout]",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-crf",
+            "23",
+            "-preset",
+            "veryfast",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-movflags",
+            "+faststart",
             out_path,
-        ],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    print("解像度:", probe.stdout.strip())
+        ]
+        subprocess.run(merge_cmd, check=True)
 
-    if not os.path.exists(out_path) or os.path.getsize(out_path) == 0:
-        raise RuntimeError("output/shorts.mp4 の生成に失敗しました")
-
-    print("動画が完成しました！")
-    print(out_path)
+    total_sec = get_media_duration(out_path)
+    print(f"動画が完成しました！尺: {total_sec:.2f}秒 / セグメント数: {len(valid_segments)}")
 
 
 if __name__ == "__main__":

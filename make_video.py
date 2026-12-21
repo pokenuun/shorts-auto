@@ -299,7 +299,9 @@ def main():
 
         cmd.extend([
             "-vf",
-            f"scale={WIDTH}:{HEIGHT},setsar=1",
+            f"scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease,pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2,setsar=1",
+            "-s",
+            f"{WIDTH}x{HEIGHT}",
             "-aspect",
             "9:16",
             "-c:v",
@@ -319,6 +321,25 @@ def main():
 
         cmd.append(out_path)
         subprocess.run(cmd, check=True)
+
+    probe = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=width,height",
+            "-of",
+            "csv=p=0",
+            out_path,
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    print("解像度:", probe.stdout.strip())
 
     if not os.path.exists(out_path) or os.path.getsize(out_path) == 0:
         raise RuntimeError("output/shorts.mp4 の生成に失敗しました")

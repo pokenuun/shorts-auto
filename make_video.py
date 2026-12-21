@@ -3,7 +3,6 @@ import os
 import re
 import subprocess
 import tempfile
-from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 WIDTH = 1080
@@ -41,7 +40,7 @@ def clean_text(text: str) -> str:
     return text.strip()
 
 
-def split_chunks(text: str, max_chars: int = 24) -> list[str]:
+def split_chunks(text: str, max_chars: int = 22) -> list[str]:
     cleaned = clean_text(text)
     if not cleaned:
         return ["鉄道の雑学をチェック！"]
@@ -79,7 +78,15 @@ def wrap_lines(draw: ImageDraw.ImageDraw, text: str, font, max_width: int) -> li
     return lines[:3]
 
 
-def draw_outlined_text(draw: ImageDraw.ImageDraw, xy: tuple[int, int], text: str, font, fill, stroke_fill=(10, 15, 28, 255), stroke_width=6):
+def draw_outlined_text(
+    draw: ImageDraw.ImageDraw,
+    xy: tuple[int, int],
+    text: str,
+    font,
+    fill,
+    stroke_fill=(10, 15, 28, 255),
+    stroke_width=6,
+):
     x, y = xy
     for dx in range(-stroke_width, stroke_width + 1):
         for dy in range(-stroke_width, stroke_width + 1):
@@ -96,13 +103,18 @@ def make_base_background(bg_video_path: str | None) -> Image.Image:
             frame_path = tmp.name
         try:
             cmd = [
-                "ffmpeg", "-y", "-i", bg_video_path,
-                "-frames:v", "1",
-                "-vf", f"scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=increase,crop={WIDTH}:{HEIGHT},boxblur=10:2",
+                "ffmpeg",
+                "-y",
+                "-i",
+                bg_video_path,
+                "-frames:v",
+                "1",
+                "-vf",
+                f"scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=increase,crop={WIDTH}:{HEIGHT},boxblur=10:2",
                 frame_path,
             ]
             subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            img = Image.open(frame_path).convert("RGBA")
+            img = Image.open(frame_path).convert("RGBA").resize((WIDTH, HEIGHT))
             overlay = Image.new("RGBA", (WIDTH, HEIGHT), (10, 16, 30, 130))
             return Image.alpha_composite(img, overlay)
         except Exception:
@@ -111,7 +123,6 @@ def make_base_background(bg_video_path: str | None) -> Image.Image:
             if os.path.exists(frame_path):
                 os.remove(frame_path)
 
-    # フォールバック：落ち着いた濃紺グラデーション
     img = Image.new("RGBA", (WIDTH, HEIGHT), (12, 20, 38, 255))
     draw = ImageDraw.Draw(img)
     for y in range(HEIGHT):
@@ -123,7 +134,14 @@ def make_base_background(bg_video_path: str | None) -> Image.Image:
     return img
 
 
-def render_frame(base_bg: Image.Image, title: str, chunk: str, index: int, total: int, font_path: str | None) -> Image.Image:
+def render_frame(
+    base_bg: Image.Image,
+    title: str,
+    chunk: str,
+    index: int,
+    total: int,
+    font_path: str | None,
+) -> Image.Image:
     frame = base_bg.copy()
     draw = ImageDraw.Draw(frame)
 
@@ -131,89 +149,22 @@ def render_frame(base_bg: Image.Image, title: str, chunk: str, index: int, total
     body_font = load_font(font_path, 66)
     badge_font = load_font(font_path, 32)
 
-    # 上部ヘッダー帯（右側UIと被らない幅）
     header_box = (64, 150, 910, 290)
-    draw.rounded_rectangle(header_box, radius=28, fill=(20, 34, 62, 220), outline=(90, 155, 255, 200), width=3)
+    draw.rounded_rectangle(
+        header_box,
+        radius=28,
+        fill=(20, 34, 62, 220),
+        outline=(90, 155, 255, 200),
+        width=3,
+    )
     title_lines = wrap_lines(draw, title, title_font, 790)
-    draw_outlined_text(draw, (100, 185), title_lines[0], title_font, fill=(240, 248, 255, 255), stroke_width=4)
+    draw_outlined_text(
+        draw,
+        (100, 185),
+        title_lines[0],
+        title_font,
+        fill=(240, 248, 255, 255),
+        stroke_width=4,
+    )
 
-    # 中央テロップカード（右側のいいね/共有/保存ボタンを避けて左寄せ）
-    card_box = (64, 720, 880, 1260)
-    draw.rounded_rectangle(card_box, radius=36, fill=(10, 16, 28, 215), outline=(255, 255, 255, 60), width=2)
-
-    badge_text = f"{index + 1} / {total}"
-    draw.rounded_rectangle((104, 760, 240, 818), radius=16, fill=(37, 99, 235, 255))
-    draw.text((126, 770), badge_text, font=badge_font, fill=(255, 255, 255, 255))
-
-    lines = wrap_lines(draw, chunk, body_font, 710)
-    y = 865
-    for line in lines:
-        draw_outlined_text(draw, (104, y), line, body_font, fill=(255, 255, 255, 255), stroke_width=6)
-        y += 105
-
-    # 下部プログレスバー
-    bar_x0, bar_y0, bar_x1, bar_y1 = 64, 1680, 880, 1704
-    draw.rounded_rectangle((bar_x0, bar_y0, bar_x1, bar_y1), radius=12, fill=(255, 255, 255, 55))
-    progress_w = int((bar_x1 - bar_x0) * ((index + 1) / max(total, 1)))
-    draw.rounded_rectangle((bar_x0, bar_y0, bar_x0 + max(progress_w, 24), bar_y1), radius=12, fill=(56, 189, 248, 255))
-
-    return frame.convert("RGB")
-
-
-def main():
-    os.makedirs("output", exist_ok=True)
-    script_path = "output/script.json"
-    out_path = "output/shorts.mp4"
-
-    title = "鉄道の雑学"
-    body_text = "山手線の豆知識をお届けします。"
-
-    if os.path.exists(script_path):
-        with open(script_path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        title = clean_text(data.get("title", title)) or title
-        body_text = data.get("script") or data.get("body") or data.get("description") or body_text
-
-    chunks = split_chunks(body_text, max_chars=22)
-    seconds_per_chunk = max(3.5, min(6.0, 36.0 / max(len(chunks), 1)))
-    frames_per_chunk = int(FPS * seconds_per_chunk)
-
-    bg_candidates = [
-        "output/bg.mp4",
-        "output/background.mp4",
-        "assets/bg.mp4",
-    ]
-    bg_video = next((p for p in bg_candidates if os.path.exists(p)), None)
-
-    font_path = find_font_path()
-    base_bg = make_base_background(bg_video)
-
-    with tempfile.TemporaryDirectory() as tmpdir:
-        frame_pattern = os.path.join(tmpdir, "frame_%05d.png")
-        frame_idx = 0
-
-        for i, chunk in enumerate(chunks):
-            img = render_frame(base_bg, title, chunk, i, len(chunks), font_path)
-            for _ in range(frames_per_chunk):
-                img.save(frame_pattern % frame_idx)
-                frame_idx += 1
-
-        cmd = [
-            "ffmpeg", "-y",
-            "-framerate", str(FPS),
-            "-i", frame_pattern,
-            "-c:v", "libx264",
-            "-pix_fmt", "yuv420p",
-            "-crf", "23",
-            "-preset", "veryfast",
-            "-movflags", "+faststart",
-            out_path,
-        ]
-        subprocess.run(cmd, check=True)
-
-    print("動画が完成しました！")
-    print(out_path)
-
-
-if __name__ == "__main__":
-    main()
+    

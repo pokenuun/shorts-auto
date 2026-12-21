@@ -39,7 +39,7 @@ def upload_video():
                 "tags": ["鉄道", "電車", "雑学", "Shorts"]
             },
             "status": {
-                "privacyStatus": "private",
+                "privacyStatus": "public",
                 "selfDeclaredMadeForKids": False
             }
         },

@@ -1,68 +1,55 @@
 
-import os
-import json
-from google import genai
+name: 作成してアップロードする
 
-def generate_script():
-    api_key = os.environ.get("GEMINI_API_KEY")
+permissions:
+  contents: write
 
-    if not api_key:
-        raise RuntimeError("GEMINI_API_KEYが設定されていません")
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 23 * * *" # 毎日 8:00 JST
+    - cron: "0 9 * * *"  # 毎日 18:00 JST
 
-    client = genai.Client(api_key=api_key)
+jobs:
+  build-and-upload:
+    runs-on: ubuntu-latest
 
-    prompt = """
-あなたはYouTube Shortsの企画・分析専門家です。
+    steps:
+      - name: リポジトリを取得する
+        uses: actions/checkout@v4
 
-日本の視聴者向けに、幅広いジャンルから
-再生数が伸びる可能性のある動画を1本企画してください。
+      - name: Pythonをセットアップする
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
 
-ジャンル：
-雑学、科学、動物、歴史、世界の謎、心理学、
-お金、生活、テクノロジー、驚きの事実など。
+      - name: FFmpegと日本語フォントをインストールする
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-noto-cjk
 
-条件：
-・意外性のあるテーマ
-・最初の3秒で興味を引く
-・30〜45秒程度
-・最後まで見たくなる構成
-・正確な情報を使う
-・他の動画の台本をコピーしない
-・自然な日本語のナレーション
-・タイトルは短く魅力的にする
+      - name: パッケージをインストールする
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pillow edge-tts google-api-python-client google-auth google-genai requests
 
-次の形式のJSONだけを出力してください。
+      - name: スクリプトを生成する
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: python main.py
 
-{
-  "region": "トレンド雑学",
-  "title": "動画タイトル",
-  "script": "ナレーション原稿"
-}
-"""
+      - name: 素材を取得する
+        run: python get_video.py
 
-    response = client.models.generate_content(
-        model="gemini-3.5-flash-lite",
-        contents=prompt
-    )
+      - name: 動画を作成する
+        run: |
+          python make_video.py
+          test -s output/shorts.mp4
 
-    result = response.text.strip()
-    result = result.replace("```json", "").replace("```", "").strip()
-
-    data = json.loads(result)
-
-    required = ["region", "title", "script"]
-    for key in required:
-        if not data.get(key):
-            raise ValueError(f"生成データに{key}がありません")
-
-    os.makedirs("output", exist_ok=True)
-
-    with open("output/script.json", "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-
-    print("新しい動画企画が完成！")
-    print("タイトル:", data["title"])
-
-
-if __name__ == "__main__":
-    generate_script()
+      - name: YouTubeにアップロードする
+        env:
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+        run: python upload_youtube.py

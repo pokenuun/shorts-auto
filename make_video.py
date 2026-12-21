@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import re
@@ -8,6 +9,7 @@ from PIL import Image, ImageDraw, ImageFont
 WIDTH = 1080
 HEIGHT = 1920
 FPS = 30
+VOICE = "ja-JP-NanamiNeural"
 
 FONT_CANDIDATES = [
     "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
@@ -198,10 +200,45 @@ def render_frame(
     return frame.convert("RGB").resize((WIDTH, HEIGHT))
 
 
+async def _synthesize_tts(text: str, out_mp3: str) -> None:
+    import edge_tts
+
+    communicate = edge_tts.Communicate(text=text, voice=VOICE)
+    await communicate.save(out_mp3)
+
+
+def generate_voice(narration_text: str, out_mp3: str) -> bool:
+    cleaned = clean_text(narration_text)
+    if not cleaned:
+        return False
+    try:
+        asyncio.run(_synthesize_tts(cleaned, out_mp3))
+        return os.path.exists(out_mp3) and os.path.getsize(out_mp3) > 0
+    except Exception as e:
+        print(f"TTS生成スキップ: {e}")
+        return False
+
+
+def get_audio_duration(audio_path: str) -> float:
+    cmd = [
+        "ffprobe",
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "default=noprint_wrappers=1:nokey=1",
+        audio_path,
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True, check=True)
+    return max(1.0, float(res.stdout.strip()))
+
+
 def main():
     os.makedirs("output", exist_ok=True)
     script_path = "output/script.json"
     out_path = "output/shorts.mp4"
+    voice_path = "output/narration.mp3"
 
     title = "鉄道の雑学"
     body_text = "山手線の豆知識をお届けします。"
@@ -218,8 +255,15 @@ def main():
         )
 
     chunks = split_chunks(body_text, max_chars=22)
-    seconds_per_chunk = max(3.5, min(6.0, 36.0 / max(len(chunks), 1)))
-    frames_per_chunk = int(FPS * seconds_per_chunk)
+    has_voice = generate_voice(body_text, voice_path)
+
+    if has_voice:
+        total_duration = get_audio_duration(voice_path)
+        seconds_per_chunk = max(1.5, total_duration / max(len(chunks), 1))
+    else:
+        seconds_per_chunk = max(3.5, min(6.0, 36.0 / max(len(chunks), 1)))
+
+    frames_per_chunk = max(1, int(FPS * seconds_per_chunk))
 
     bg_candidates = [
         "output/bg.mp4",
@@ -248,6 +292,12 @@ def main():
             str(FPS),
             "-i",
             frame_pattern,
+        ]
+
+        if has_voice:
+            cmd.extend(["-i", voice_path])
+
+        cmd.extend([
             "-vf",
             f"scale={WIDTH}:{HEIGHT},setsar=1",
             "-aspect",
@@ -262,9 +312,16 @@ def main():
             "veryfast",
             "-movflags",
             "+faststart",
-            out_path,
-        ]
+        ])
+
+        if has_voice:
+            cmd.extend(["-c:a", "aac", "-b:a", "192k", "-shortest"])
+
+        cmd.append(out_path)
         subprocess.run(cmd, check=True)
+
+    if not os.path.exists(out_path) or os.path.getsize(out_path) == 0:
+        raise RuntimeError("output/shorts.mp4 の生成に失敗しました")
 
     print("動画が完成しました！")
     print(out_path)

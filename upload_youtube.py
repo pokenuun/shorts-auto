@@ -15,6 +15,21 @@ def upload_video():
     with open(script_path, "r", encoding="utf-8") as f:
         data = json.load(f)
 
+    def clean(text):
+        return str(text).replace("<", "").replace(">", "").strip()
+
+    title = clean(data["title"])[:100]
+    description = clean(data.get("description") or title)[:1000] + "\n\n#Shorts"
+
+    raw_tags = data.get("tags")
+    if not isinstance(raw_tags, list):
+        raw_tags = []
+    tags = []
+    for tag in raw_tags + ["雑学", "Shorts"]:
+        tag = clean(tag).lstrip("#")[:30]
+        if tag and tag not in tags:
+            tags.append(tag)
+
     credentials = Credentials(
         None,
         refresh_token=os.environ["YOUTUBE_REFRESH_TOKEN"],
@@ -33,10 +48,10 @@ def upload_video():
         part="snippet,status",
         body={
             "snippet": {
-                "title": data["title"],
-                "description": "鉄道の雑学を紹介するShortsです！",
+                "title": title,
+                "description": description,
                 "categoryId": "27",
-                "tags": ["鉄道", "電車", "雑学", "Shorts"]
+                "tags": tags[:10]
             },
             "status": {
                 "privacyStatus": "public",

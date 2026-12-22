@@ -11,6 +11,12 @@ def generate_script():
 
     client = genai.Client(api_key=api_key)
 
+    history_path = "output/used_topics.json"
+    used = []
+    if os.path.exists(history_path):
+        with open(history_path, "r", encoding="utf-8") as f:
+            used = json.load(f)
+
     prompt = """
 あなたはYouTube Shortsの企画・分析専門家です。
 
@@ -36,9 +42,15 @@ def generate_script():
 {
   "region": "トレンド雑学",
   "title": "動画タイトル",
-  "script": "ナレーション原稿"
+  "script": "ナレーション原稿",
+  "description": "動画の内容に合った説明文（2〜3文）",
+  "tags": ["内容に合ったタグ", "5個程度"]
 }
 """
+
+    if used:
+        prompt += "\n次のテーマは投稿済みです。同じ題材は避けてください：\n"
+        prompt += "\n".join(f"- {t}" for t in used[-200:])
 
     response = client.models.generate_content(
         model="gemini-3.5-flash-lite",
@@ -59,6 +71,11 @@ def generate_script():
 
     with open("output/script.json", "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
+
+    # この変更は、アップロード成功後にワークフローがコミットする
+    used.append(data["title"])
+    with open(history_path, "w", encoding="utf-8") as f:
+        json.dump(used, f, ensure_ascii=False, indent=2)
 
     print("新しい動画企画が完成！")
     print("タイトル:", data["title"])
